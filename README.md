@@ -41,7 +41,7 @@ the sandbox leave out what they ask for; each says so where it stands.
 
 ## Release it
 
-Write a new name into `release-tag`, commit, and push a tag of that name. [The workflow](.github/workflows/release.yml) builds for each
+Write a new name into `release-tag`, commit, and push a tag of that name. [The workflow](.github/workflows/v8.yml) builds for each
 system, runs the bindings' tests on Linux x64, macOS on ARM and Windows, and makes the release only when all of it passes. Started by
 hand it does the same and makes no release.
 

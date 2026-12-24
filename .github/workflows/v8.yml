@@ -1,4 +1,4 @@
-name: Release
+name: V8
 
 # By hand it builds and tests for every target and keeps the files for a week. A tag makes a release of them.
 on:
