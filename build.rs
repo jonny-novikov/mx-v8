@@ -380,6 +380,27 @@ fn build_binding() {
     .expect("Couldn't write bindings!");
 }
 
+/// The parts of the system that the library needs on macOS. Rust links with
+/// -nodefaultlibs, so nothing else names them.
+fn link_macos_runtime() {
+  // Chromium's libc++ has no ABI library of its own on Apple's systems.
+  println!("cargo:rustc-link-lib=dylib=c++abi");
+  // V8 has functions for SME, and they call __arm_tpidr2_save.
+  let output = Command::new("xcrun")
+    .args(["clang", "-print-file-name=libclang_rt.osx.a"])
+    .output()
+    .expect("ask Xcode's clang for its runtime");
+  assert!(output.status.success(), "ask Xcode's clang for its runtime");
+  let path = String::from_utf8(output.stdout).expect("path of clang's runtime");
+  let archive = Path::new(path.trim());
+  assert!(archive.is_file(), "missing clang runtime: {archive:?}");
+  println!(
+    "cargo:rustc-link-search=native={}",
+    archive.parent().unwrap().display()
+  );
+  println!("cargo:rustc-link-lib=static=clang_rt.osx");
+}
+
 fn link_ohos_compiler_rt() {
   let sdk = PathBuf::from(
     env::var_os("OHOS_SDK_NATIVE")
@@ -1565,6 +1586,10 @@ fn print_link_flags() {
   if target_os == "windows" {
     println!("cargo:rustc-link-lib=dylib=winmm");
     println!("cargo:rustc-link-lib=dylib=dbghelp");
+  }
+
+  if target_os == "macos" && !env_bool("RUSTY_V8_SKIP_DOWNLOAD") {
+    link_macos_runtime();
   }
 
   if target_env == "ohos" {
