@@ -1,0 +1,270 @@
+// Download a matched release pair with the rusty_v8 cache and checksum code.
+use super::*;
+
+const TARGETS: &str = include_str!("targets.txt");
+const TAG: &str = include_str!("release-tag");
+
+fn supported(target: &str, suffix: &str) -> bool {
+  let variant = match suffix {
+    "" => "default",
+    "_ptrcomp" => "ptrcomp",
+    _ => return false,
+  };
+  TARGETS.lines().any(|line| {
+    let mut fields = line.split_whitespace();
+    fields.next() == Some(target) && fields.nth(1) == Some(variant)
+  })
+}
+
+fn checksum<'a>(manifest: &'a str, name: &str) -> &'a str {
+  let mut matches = manifest.lines().filter_map(|line| {
+    let (digest, file) = line.split_once("  ")?;
+    (file == name).then_some(digest)
+  });
+  let digest = matches
+    .next()
+    .unwrap_or_else(|| panic!("Missing {name} in SHA256SUMS"));
+  assert!(
+    matches.next().is_none()
+      && digest.len() == 64
+      && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+    "Invalid SHA256SUMS entry for {name}"
+  );
+  digest
+}
+
+pub(super) fn requires_moli_archive() -> bool {
+  matches!(
+    env::var("CARGO_CFG_TARGET_OS").as_deref(),
+    Ok("ios" | "android")
+  ) || env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("ohos")
+    || env::var("TARGET").as_deref() == Ok("armv7-unknown-linux-gnueabihf")
+    // Upstream has no compressed archive to fall back to on these desktops.
+    || (env::var_os("CARGO_FEATURE_V8_ENABLE_POINTER_COMPRESSION").is_some()
+      && matches!(
+        env::var("TARGET").as_deref(),
+        Ok("aarch64-unknown-linux-gnu" | "x86_64-pc-windows-msvc" | "aarch64-pc-windows-msvc")
+      ))
+}
+
+// Neither option appears in release filenames. Checks change the size of
+// HandleScope, and shared-cage libraries cannot create new isolate groups.
+// Only an explicit archive can supply a custom build of either variant.
+fn check_prebuilt_features(
+  target: &str,
+  archive: Option<&Path>,
+  checks: bool,
+  multi_cage: bool,
+) {
+  let feature = if checks {
+    // Both iOS SDKs require the HandleScope layout verified by check-ios.sh,
+    // including when the archive and binding are supplied as separate files.
+    assert!(
+      !matches!(target, "aarch64-apple-ios" | "aarch64-apple-ios-sim"),
+      "Prebuilt iOS V8 requires v8_enable_v8_checks to be disabled"
+    );
+    "v8_enable_v8_checks"
+  } else if multi_cage {
+    "v8_enable_multi_cage"
+  } else {
+    return;
+  };
+  assert!(
+    archive.is_some_and(|p| p.is_file() || is_remote_url(&p.to_string_lossy())),
+    "{feature} requires V8_FROM_SOURCE=1 or a matching custom archive file \
+     in RUSTY_V8_ARCHIVE. Published V8 archives disable checks and use a \
+     shared cage when pointer compression is enabled."
+  );
+}
+
+fn watch_override(key: &str, path: Option<&Path>) {
+  let path =
+    path.unwrap_or_else(|| panic!("Missing {key} for custom V8 build"));
+  assert!(
+    path.is_absolute() && path.is_file(),
+    "{key} requires an absolute path to an existing file, got {path:?}"
+  );
+  println!("cargo:rerun-if-changed={}", path.display());
+}
+
+pub(super) fn install() -> bool {
+  let target = env::var("TARGET").unwrap();
+  let local = env::var_os("RUSTY_V8_ARCHIVE").map(PathBuf::from);
+  check_prebuilt_features(
+    &target,
+    local.as_deref(),
+    env::var_os("CARGO_FEATURE_V8_ENABLE_V8_CHECKS").is_some(),
+    multi_cage_requested(),
+  );
+  let features = prebuilt_features_suffix();
+  let required = requires_moli_archive();
+  if prebuilt_profile() != "release" || !supported(&target, &features) {
+    assert!(
+      !required,
+      "No Moli V8 release for {target} with features {features}"
+    );
+    return false;
+  }
+
+  // A directory containing release assets is also usable offline.
+  let custom = local
+    .as_ref()
+    .is_some_and(|p| !p.join("SHA256SUMS").is_file())
+    || [
+      "RUSTY_V8_SRC_BINDING_PATH",
+      "RUSTY_V8_SRC_BINDING_URL",
+      "RUSTY_V8_MIRROR",
+      "RUSTY_V8_MIRROR_TAG",
+    ]
+    .iter()
+    .any(|key| env::var_os(key).is_some());
+  if custom {
+    // Explicit overrides keep the upstream resolver. Cross builds need a
+    // complete Moli archive, including the GN-built bridges.
+    if required {
+      let binding = env::var_os("RUSTY_V8_SRC_BINDING_PATH").map(PathBuf::from);
+      watch_override("RUSTY_V8_ARCHIVE", local.as_deref());
+      watch_override("RUSTY_V8_SRC_BINDING_PATH", binding.as_deref());
+      assert!(
+        pinned_archive_sha256().is_some(),
+        "Set RUSTY_V8_ARCHIVE_SHA256 for the custom V8 archive"
+      );
+    }
+    return false;
+  }
+
+  let tag = TAG.trim();
+  let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+  let url = |file: &str| match &local {
+    Some(dir) => {
+      let path = dir.join(file);
+      println!("cargo:rerun-if-changed={}", path.display());
+      path.to_string_lossy().into_owned()
+    }
+    None => format!(
+      "https://github.com/lexmount/moli_v8/releases/download/{tag}/{file}"
+    ),
+  };
+  let manifest = out.join("SHA256SUMS");
+  if let Err(err) = try_download_artifact(
+    &[url("SHA256SUMS")],
+    &manifest,
+    Some(&format!("{tag}/SHA256SUMS")),
+    None,
+  ) {
+    // While a new release is building, desktop targets can still consume
+    // the upstream archive and compile just the small bridge translation units.
+    if required || local.is_some() {
+      panic!("Cannot load Moli V8 release {tag}: {err}");
+    }
+    println!(
+      "cargo:warning=Moli V8 {tag} unavailable, using the upstream desktop archive"
+    );
+    return false;
+  }
+
+  let sums = fs::read_to_string(manifest).expect("read Moli V8 SHA256SUMS");
+  let suffix = format!("{features}_release_{target}");
+  let binding = format!("src_binding{suffix}.rs");
+  let archive = format!("{}.gz", static_lib_name(&suffix));
+  let digest = checksum(&sums, &archive);
+  if let Some(pin) = pinned_archive_sha256() {
+    assert!(
+      pin.eq_ignore_ascii_case(digest),
+      "Unexpected SHA-256 for {archive}"
+    );
+  }
+  let binding_path = out.join("src_binding.rs");
+  download_artifact(
+    &[url(&binding)],
+    &binding_path,
+    Some(&format!("{tag}/{binding}")),
+    Some(checksum(&sums, &binding)),
+  );
+  println!(
+    "cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={}",
+    binding_path.display()
+  );
+  println!("cargo:rustc-link-search=native={}", out.display());
+  if !env_bool("RUSTY_V8_SKIP_DOWNLOAD") {
+    download_artifact(
+      &[url(&archive)],
+      &out.join(static_lib_name("")),
+      Some(&format!("{tag}/{archive}")),
+      Some(digest),
+    );
+  }
+  true
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const LINUX: &str = "x86_64-unknown-linux-gnu";
+
+  #[test]
+  fn moli_release_variants() {
+    for line in TARGETS.lines() {
+      let target = line.split_whitespace().next().unwrap();
+      let compressed =
+        target.starts_with("aarch64-") || target.starts_with("x86_64-");
+      assert_eq!(supported(target, "_ptrcomp"), compressed, "{target}");
+      assert_eq!(supported(target, ""), !compressed, "{target}");
+    }
+    assert!(!supported("aarch64-apple-ios", "_ptrcomp_sandbox"));
+  }
+
+  #[test]
+  #[should_panic(expected = "v8_enable_v8_checks")]
+  fn published_archives_have_checks_disabled() {
+    check_prebuilt_features(LINUX, None, true, false);
+  }
+
+  #[test]
+  #[should_panic(expected = "v8_enable_v8_checks")]
+  fn ios_override_keeps_the_release_handle_scope_layout() {
+    let file = env::current_exe().unwrap();
+    check_prebuilt_features("aarch64-apple-ios", Some(&file), true, false);
+  }
+
+  #[test]
+  #[should_panic(expected = "v8_enable_multi_cage")]
+  fn offline_directory_cannot_provide_multi_cage() {
+    check_prebuilt_features(LINUX, Some(&env::temp_dir()), false, true);
+  }
+
+  #[test]
+  fn explicit_archives_can_use_custom_features() {
+    let file = env::current_exe().unwrap();
+    check_prebuilt_features(LINUX, Some(&file), true, false);
+    check_prebuilt_features(LINUX, Some(&file), false, true);
+    check_prebuilt_features(LINUX, Some(&env::temp_dir()), false, false);
+  }
+
+  #[test]
+  #[should_panic(expected = "RUSTY_V8_SRC_BINDING_PATH")]
+  fn missing_binding_file_is_rejected() {
+    let missing = env::current_exe().unwrap().join("missing.rs");
+    watch_override("RUSTY_V8_SRC_BINDING_PATH", Some(&missing));
+  }
+
+  #[test]
+  #[should_panic(expected = "RUSTY_V8_ARCHIVE")]
+  fn relative_archive_is_rejected() {
+    watch_override("RUSTY_V8_ARCHIVE", Some(Path::new("Cargo.toml")));
+  }
+
+  #[test]
+  fn exact_filename() {
+    let hash = "a".repeat(64);
+    let sums = format!("{}  file.gz\n{hash}  file\n", "f".repeat(64));
+    assert_eq!(checksum(&sums, "file"), hash);
+  }
+
+  #[test]
+  #[should_panic(expected = "Invalid SHA256SUMS")]
+  fn reject_duplicate_digest() {
+    checksum(&format!("{}  file\n", "a".repeat(64)).repeat(2), "file");
+  }
+}
