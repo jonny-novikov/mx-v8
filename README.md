@@ -32,7 +32,7 @@ V8's sandbox takes no memory of Rust for an `ArrayBuffer`. Let V8 allocate it, a
 ```sh
 python3 tools/mx/v8.py sources                          # V8 and what it needs: half a minute, 3 GB
 python3 tools/mx/v8.py cargo build                      # about an hour on 4 cores
-python3 tools/mx/v8.py cargo test --lib --tests -- --skip ui
+python3 tools/mx/v8.py cargo test --lib --tests -- --exact --skip ui
 ```
 
 It needs Python 3.11, git and rustup; on Linux also `libglib2.0-dev` and `pkg-config`, on macOS Xcode, on Windows Visual Studio 2022 with

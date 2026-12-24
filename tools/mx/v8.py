@@ -215,7 +215,7 @@ def main() -> None:
             dist(target)
         case ["test", target]:
             # `ui` holds rustc's error messages word by word, which change with rustc.
-            sys.exit(cargo(["test", "--lib", "--tests", "--", "--skip", "ui"], target))
+            sys.exit(cargo(["test", "--lib", "--tests", "--", "--exact", "--skip", "ui"], target))
         case ["licences"]:
             licences()
         case ["tag"]:
