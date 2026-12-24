@@ -60,6 +60,20 @@ gh release create "$(python3 tools/mx/v8.py tag)" dist/* --target "$(git rev-par
 Or start [the workflow V8](.github/workflows/v8.yml) with `release`, and GitHub does all of this for every system. Without `release` it keeps
 the files for a week.
 
+## MercuryOS Core
+
+The releases named `core-…` are MercuryOS Core, the headless browser on this V8: the program `mx-browser-cli`, the library `mx_headless`
+with its header, and all licences. The name has the first letters of the commit of MercuryOS. Its source is not public. Whoever has it
+builds the Core on a machine of each system:
+
+```sh
+python3 tools/mx/core.py build SOURCE TARGET          # SOURCE is the checkout of MercuryOS
+python3 tools/mx/core.py check TARGET                 # opens a page with the program and with the library
+python3 tools/mx/core.py pack SOURCE TARGET           # an archive in dist-core/
+python3 tools/mx/core.py sums TARGET...
+gh release create "$(python3 tools/mx/core.py tag SOURCE)" dist-core/* --title "MercuryOS Core"
+```
+
 ## Move to another V8
 
 1. Take the version and the revision of V8 from the Chromium release into `v8.json`, and run `v8.py sources`. A folder that V8's `DEPS`

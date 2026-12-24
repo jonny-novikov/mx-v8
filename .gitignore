@@ -36,4 +36,5 @@ third_party/rust-toolchain
 /third_party/rust/
 /third_party/simdutf/
 /dist/
+/dist-core/
 __pycache__/

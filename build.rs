@@ -596,6 +596,14 @@ fn build_v8(is_asan: bool) {
   // own default and is a no-op.
   if target_arch == "x86_64" {
     gn_args.push(r#"target_cpu="x64""#.to_string());
+    // With the headers of the machine that builds it, the library would link
+    // only where glibc is as new. ARM has Chromium's older ones above.
+    if target_os == "linux"
+      && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+    {
+      gn_args.push("use_sysroot=true".to_string());
+      maybe_install_sysroot("amd64");
+    }
   }
   if target_arch == "arm" {
     gn_args.push(r#"target_cpu="arm""#.to_string());
