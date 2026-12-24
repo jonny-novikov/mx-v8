@@ -25,9 +25,7 @@ default_args = {
   simple_template_names = false
 
   # Minimize size of debuginfo in distributed static library.
-  line_tables_only = true
-  no_inline_line_tables = true
-  symbol_level = 1
+  symbol_level = 0
   use_debug_fission = false
 
   v8_embedder_string = "-rusty"

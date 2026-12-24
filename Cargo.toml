@@ -109,8 +109,8 @@ use_custom_libcxx = []
 simdutf = []
 v8_enable_pointer_compression = []
 # Builds pointer compression in multi-cage mode, which is what
-# `v8::IsolateGroup::create()` needs. No prebuilt libraries are published for
-# this configuration, so it requires `V8_FROM_SOURCE=1`. Mutually exclusive
+# `v8::IsolateGroup::create()` needs. No library is released for this
+# configuration, so it requires `V8_FROM_SOURCE=1`. Mutually exclusive
 # with `v8_enable_sandbox`.
 v8_enable_multi_cage = ["v8_enable_pointer_compression"]
 v8_enable_sandbox = ["v8_enable_pointer_compression"]
@@ -173,4 +173,3 @@ path = "benches/string_encode.rs"
 harness = false
 
 [workspace]
-members = ["examples/android"]

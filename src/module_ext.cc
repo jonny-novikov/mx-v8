@@ -19,8 +19,9 @@ MaybeBool v8__Module__SetSyntheticModuleExportUninitialized(
   // headers only expose kTheHoleValueRootIndex, which is a different root.
   // RootIndex::kTdzHoleValue is entry 40 in src/roots/roots.h with the pinned
   // build's default v8_enable_tdz_hole=true. Recheck it on every V8 update.
-  static_assert(V8_MAJOR_VERSION == 15 && V8_MINOR_VERSION == 8 &&
-                V8_BUILD_NUMBER == 62 && V8_PATCH_LEVEL == 23);
+  // src/binding.cc, which sees V8's own headers, holds the number to them.
+  static_assert(V8_MAJOR_VERSION == 16 && V8_MINOR_VERSION == 0 &&
+                V8_BUILD_NUMBER == 141 && V8_PATCH_LEVEL == 27);
   constexpr int kTdzHoleValueRootIndex = 40;
   // Use the isolate's root slot directly, including on static-roots builds.
   auto root_slot = reinterpret_cast<const v8::Value* const*>(

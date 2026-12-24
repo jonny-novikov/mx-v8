@@ -1,0 +1,19 @@
+{
+  "version": "16.0.141.27",
+  "revision": "0270a46d728e10b4a1c09f079da0fcf6b4bd2ff8",
+  "chromium": "160.0.8195.45",
+  "features": ["v8_enable_sandbox"],
+  "settings": {
+    "v8_enable_javascript_promise_hooks": false,
+    "v8_promise_internal_field_count": 0,
+    "v8_array_buffer_internal_field_count": 0,
+    "v8_array_buffer_view_internal_field_count": 0,
+    "v8_typed_array_max_size_in_heap": 64,
+    "v8_enable_private_mapping_fork_optimization": false,
+    "v8_use_default_hasher_secret": true,
+    "v8_enable_handle_zapping": true
+  },
+  "windows": {
+    "v8_enable_partition_alloc": false
+  }
+}

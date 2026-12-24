@@ -1,0 +1,12 @@
+Two files that gclient writes in a checkout of Chromium, which this tree is not.
+
+diff --git a/config/gclient_args.gni b/config/gclient_args.gni
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/util/LASTCHANGE.committime b/util/LASTCHANGE.committime
+new file mode 100644
+index 000000000..573541ac9
+--- /dev/null
++++ b/util/LASTCHANGE.committime
+@@ -0,0 +1 @@
++0

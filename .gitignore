@@ -14,3 +14,26 @@ third_party/catapult
 third_party/llvm-build
 third_party/llvm-libclang
 third_party/rust-toolchain
+
+# What tools/mx/v8.py fetches and makes.
+/v8/
+/build/
+/buildtools/
+/tools/clang/
+/third_party/abseil-cpp/
+/third_party/dragonbox/
+/third_party/fast_float/
+/third_party/fp16/
+/third_party/highway/
+/third_party/icu/
+/third_party/jinja2/
+/third_party/libc++/
+/third_party/libc++abi/
+/third_party/libunwind/
+/third_party/llvm-libc/
+/third_party/markupsafe/
+/third_party/partition_alloc/
+/third_party/rust/
+/third_party/simdutf/
+/dist/
+__pycache__/

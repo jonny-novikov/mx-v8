@@ -47,16 +47,16 @@ fn clang_resource_dir(clang_bin: &Path) -> Result<String, String> {
   Ok(resource_dir.to_string())
 }
 
-#[path = "tools/moli/prebuilt.rs"]
-mod moli_prebuilt;
+#[path = "tools/mx/prebuilt.rs"]
+mod prebuilt;
 
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
-  // The upstream binding and every Moli-owned bridge live under `src`. Watch
+  // The upstream binding and every bridge of Lexmount's live under `src`. Watch
   // the directory so adding or removing an `_ext.cc` file cannot drift from
   // the compiler inputs discovered below.
   println!("cargo:rerun-if-changed=src");
-  println!("cargo:rerun-if-changed=tools/moli");
+  println!("cargo:rerun-if-changed=tools/mx");
 
   // These are all the environment variables that we check. This is
   // probably more than what is needed, but missing an important
@@ -67,7 +67,6 @@ fn main() {
     "CLANG_BASE_PATH",
     "CXXSTDLIB",
     "DENO_TRYBUILD",
-    "DOCS_RS",
     "GN",
     "GN_ARGS",
     "HOST",
@@ -77,16 +76,11 @@ fn main() {
     "OHOS_SDK_NATIVE",
     "OUT_DIR",
     "RUSTY_V8_ARCHIVE",
-    "RUSTY_V8_ARCHIVE_SHA256",
     "RUSTY_V8_BINDGEN_RESOURCE_DIR",
     "RUSTY_V8_GLIBC_PREFIX",
-    "RUSTY_V8_MIRROR",
-    "RUSTY_V8_MIRROR_TAG",
-    "RUSTY_V8_MIRROR_FALLBACK",
     "RUSTY_V8_MUSL_SYSROOT",
     "RUSTY_V8_SKIP_DOWNLOAD",
     "RUSTY_V8_SRC_BINDING_PATH",
-    "RUSTY_V8_SRC_BINDING_URL",
     "SCCACHE",
     "V8_FORCE_DEBUG",
     "V8_FROM_SOURCE",
@@ -102,15 +96,6 @@ fn main() {
 
   // Detect if trybuild tests are being compiled.
   let is_trybuild = env::var_os("DENO_TRYBUILD").is_some();
-
-  // Don't build V8 if "cargo doc" is being run. This is to support docs.rs.
-  let is_cargo_doc = env::var_os("DOCS_RS").is_some();
-
-  // Early exit
-  if is_cargo_doc {
-    print_prebuilt_src_binding_path();
-    return;
-  }
 
   print_link_flags();
 
@@ -165,33 +150,7 @@ fn main() {
     return;
   }
 
-  if moli_prebuilt::install() {
-    return;
-  }
-  print_prebuilt_src_binding_path();
-  download_static_lib_binaries();
-  if !moli_prebuilt::requires_moli_archive() {
-    build_moli_v8_ext(&moli_v8_ext_sources());
-  }
-}
-
-fn moli_v8_ext_sources() -> Vec<PathBuf> {
-  let mut sources = fs::read_dir("src")
-    .expect("Moli V8 src directory must exist")
-    .map(|entry| entry.expect("Moli V8 src entry must be readable").path())
-    .filter(|path| {
-      path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with("_ext.cc"))
-    })
-    .collect::<Vec<_>>();
-  sources.sort();
-  assert!(
-    !sources.is_empty(),
-    "Moli V8 must contain local *_ext.cc bridge sources"
-  );
-  sources
+  prebuilt::install();
 }
 
 fn ensure_full_source_build_layout() {
@@ -216,7 +175,7 @@ fn ensure_full_source_build_layout() {
   if !missing.is_empty() {
     panic!(
       "V8_FROM_SOURCE=1 requires a full upstream rusty_v8 source-build layout. \
-Missing required path(s): {}. Run tools/clone_submodules.sh first, or \
+Missing required path(s): {}. Run `python3 tools/mx/v8.py sources` first, or \
 provide a matching custom RUSTY_V8_ARCHIVE.",
       missing.join(", ")
     );
@@ -419,57 +378,6 @@ fn build_binding() {
   bindings
     .write_to_file(out_path)
     .expect("Couldn't write bindings!");
-}
-
-fn build_moli_v8_ext(sources: &[PathBuf]) {
-  let mut build = cc::Build::new();
-  // OwnedBuffer::as_span() in v8-wasm.h calls unique_ptr::get() in a
-  // constexpr function. Bookworm's libstdc++ 12 needs C++23 for that.
-  let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
-  build
-    .cpp(true)
-    .warnings(false)
-    .include(".")
-    .include("gen/include")
-    .std(if linux { "c++23" } else { "c++20" })
-    .flag_if_supported("-w");
-  if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-    // V8's Windows build and public headers require Clang intrinsics such as
-    // `__builtin_frame_address`. clang-cl preserves the MSVC ABI used by the
-    // prebuilt archive while compiling Moli's local extension translation
-    // units with the same compiler family as upstream V8.
-    build.prefer_clang_cl_over_msvc(true);
-  }
-  if inspector_archive_uses_custom_libcxx() {
-    build.define("MOLI_V8_CUSTOM_LIBCXX", None);
-  }
-  // These definitions change V8's public header ABI and must match the
-  // prebuilt archive (or the GN configuration used for a source build).
-  if env::var("CARGO_FEATURE_V8_ENABLE_POINTER_COMPRESSION").is_ok() {
-    let cage = if multi_cage_requested() {
-      "V8_COMPRESS_POINTERS_IN_MULTIPLE_CAGES"
-    } else {
-      "V8_COMPRESS_POINTERS_IN_SHARED_CAGE"
-    };
-    build
-      .define("V8_COMPRESS_POINTERS", None)
-      .define(cage, None)
-      .define("V8_31BIT_SMIS_ON_64BIT_ARCH", None);
-  }
-  if env::var("CARGO_FEATURE_V8_ENABLE_SANDBOX").is_ok() {
-    build.define("V8_ENABLE_SANDBOX", None);
-  }
-  if env::var("CARGO_FEATURE_V8_ENABLE_V8_CHECKS").is_ok() {
-    build.define("V8_ENABLE_CHECKS", None);
-  }
-  let compiler = build.get_compiler();
-  if compiler.is_like_msvc() && !compiler.is_like_clang_cl() {
-    build.flag("/Zc:__cplusplus");
-  }
-  for source in sources {
-    build.file(source);
-  }
-  build.compile("rusty_v8_moli_ext");
 }
 
 fn link_ohos_compiler_rt() {
@@ -990,179 +898,10 @@ fn static_lib_name(suffix: &str) -> String {
   }
 }
 
-const DEFAULT_ARTIFACT_BASE: &str =
-  "https://github.com/denoland/rusty_v8/releases/download";
-
-/// Values substituted into artifact URLs and URL templates.
-struct UrlVars<'a> {
-  /// Release tag path segment, e.g. `v152.0.0` (see [`resolved_tag`]).
-  tag: &'a str,
-  /// Raw `CARGO_PKG_VERSION`, without the `v` prefix.
-  version: &'a str,
-  /// The `TARGET` triple.
-  target: &'a str,
-  /// `release` or `debug`, from [`prebuilt_profile`].
-  profile: &'a str,
-  /// Feature suffix from [`prebuilt_features_suffix`].
-  features: &'a str,
-  /// The full artifact filename.
-  file: &'a str,
-}
-
-/// The tag path segment under which prebuilt artifacts are looked up.
-/// `RUSTY_V8_MIRROR_TAG` overrides the default `v{version}` verbatim (no `v`
-/// is prepended), so mirrors can serve artifacts from e.g. the last published
-/// tag while `Cargo.toml` carries an unpublished version.
-fn resolved_tag(tag_override: Option<&str>, version: &str) -> String {
-  match tag_override {
-    Some(tag) => tag.to_string(),
-    None => format!("v{version}"),
-  }
-}
-
-/// Expand `{tag}`, `{version}`, `{target}`, `{profile}`, `{features}` and
-/// `{file}` placeholders in a `RUSTY_V8_MIRROR` template.
-fn expand_url_template(template: &str, vars: &UrlVars) -> String {
-  template
-    .replace("{tag}", vars.tag)
-    .replace("{version}", vars.version)
-    .replace("{target}", vars.target)
-    .replace("{profile}", vars.profile)
-    .replace("{features}", vars.features)
-    .replace("{file}", vars.file)
-}
-
-fn is_remote_url(url: &str) -> bool {
-  url.starts_with("http:") || url.starts_with("https:")
-}
-
-/// The ordered list of URLs an artifact is fetched from:
-///
-/// 1. The mirror, if `RUSTY_V8_MIRROR` is set. A value containing a `{`
-///    placeholder is treated as a full URL template; otherwise it is a base
-///    and the artifact is looked up at `{base}/{tag}/{file}`.
-/// 2. For plain (non-template) filesystem mirrors only: the flat layout
-///    `{base}/{file}`, so a directory of downloaded artifacts works as a
-///    cache without tag subdirectories.
-/// 3. The upstream GitHub release. When a mirror is configured this entry is
-///    only present with `fallback` (`RUSTY_V8_MIRROR_FALLBACK=1`): a mirror
-///    fails closed by default and never silently reaches the network.
-fn candidate_urls(
-  mirror: Option<&str>,
-  fallback: bool,
-  vars: &UrlVars,
-) -> Vec<String> {
-  let mut urls = Vec::new();
-  if let Some(mirror) = mirror {
-    if mirror.contains('{') {
-      urls.push(expand_url_template(mirror, vars));
-    } else {
-      urls.push(format!("{mirror}/{}/{}", vars.tag, vars.file));
-      if !is_remote_url(mirror) {
-        urls.push(format!("{mirror}/{}", vars.file));
-      }
-    }
-  }
-  if mirror.is_none() || fallback {
-    urls.push(format!(
-      "{DEFAULT_ARTIFACT_BASE}/{}/{}",
-      vars.tag, vars.file
-    ));
-  }
-  urls
-}
-
-/// [`candidate_urls`] with all inputs read from the environment.
-fn artifact_url_candidates(file: &str) -> Vec<String> {
-  let version = env::var("CARGO_PKG_VERSION").unwrap();
-  let tag_override = env::var("RUSTY_V8_MIRROR_TAG").ok();
-  let tag = resolved_tag(tag_override.as_deref(), &version);
-  let target = env::var("TARGET").unwrap();
-  let features = prebuilt_features_suffix();
-  let vars = UrlVars {
-    tag: &tag,
-    version: &version,
-    target: &target,
-    profile: prebuilt_profile(),
-    features: &features,
-    file,
-  };
-  let mirror = env::var("RUSTY_V8_MIRROR").ok();
-  let fallback = env_bool("RUSTY_V8_MIRROR_FALLBACK");
-  if mirror.is_some() && !fallback {
-    println!(
-      "RUSTY_V8_MIRROR is set; not falling back to {DEFAULT_ARTIFACT_BASE} \
-       (set RUSTY_V8_MIRROR_FALLBACK=1 to enable)"
-    );
-  }
-  candidate_urls(mirror.as_deref(), fallback, &vars)
-}
-
-/// Candidate locations for a `RUSTY_V8_ARCHIVE` value. A value naming an
-/// existing directory is searched for the expected artifact filename
-/// (gzipped first, then plain); anything else is used verbatim as a URL or
-/// file path, exactly as before.
-fn archive_urls(archive: &str, gz_name: &str, plain_name: &str) -> Vec<String> {
-  let path = Path::new(archive);
-  if path.is_dir() {
-    vec![
-      path.join(gz_name).to_string_lossy().into_owned(),
-      path.join(plain_name).to_string_lossy().into_owned(),
-    ]
-  } else {
-    vec![archive.to_string()]
-  }
-}
-
-/// How the prebuilt src binding file is obtained.
-/// `RUSTY_V8_SRC_BINDING_PATH` names a local file that is used directly (no
-/// download, no copy) and wins over `RUSTY_V8_SRC_BINDING_URL`, which
-/// short-circuits the mirror/upstream candidates with exactly one URL or
-/// path to fetch from -- mirroring what `RUSTY_V8_ARCHIVE` does for the
-/// static lib. With neither set the usual candidate list is tried.
-#[derive(Debug, PartialEq)]
-enum BindingSource {
-  Path(String),
-  Url(String),
-  Candidates,
-}
-
-fn resolve_binding_source(
-  path: Option<String>,
-  url: Option<String>,
-) -> BindingSource {
-  // A set-but-empty URL counts as unset, like the boolean toggles.
-  let url = url.filter(|url| !url.is_empty());
-  match (path, url) {
-    (Some(path), _) => BindingSource::Path(path),
-    (None, Some(url)) => BindingSource::Url(url),
-    (None, None) => BindingSource::Candidates,
-  }
-}
-
-/// Cache key under `~/.cargo/.rusty_v8`: `<tag>/<artifact filename>`,
-/// escaped with [`replace_non_alphanumeric`] to form the file name. Keying
-/// on the tag and filename (rather than the full source URL) lets the cache
-/// survive switching mirrors without re-downloading identical bytes.
-fn artifact_cache_key(file: &str) -> String {
-  let version = env::var("CARGO_PKG_VERSION").unwrap();
-  let tag =
-    resolved_tag(env::var("RUSTY_V8_MIRROR_TAG").ok().as_deref(), &version);
-  format!("{tag}/{file}")
-}
-
-fn static_lib_path() -> PathBuf {
-  static_lib_dir().join(static_lib_name(""))
-}
-
 fn static_checksum_path(path: &Path) -> PathBuf {
   let mut path = path.to_path_buf();
   path.set_extension("sum");
   path
-}
-
-fn static_lib_dir() -> PathBuf {
-  build_dir().join("gn_out").join("obj")
 }
 
 fn build_dir() -> PathBuf {
@@ -1390,24 +1129,6 @@ fn write_checksum(path: &Path, checksum: &ArtifactChecksum) {
     .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
 }
 
-/// The `RUSTY_V8_ARCHIVE_SHA256` pin for the static lib archive, if set.
-/// The value is the SHA-256 of the archive bytes as fetched or copied,
-/// before decompression -- i.e. what `sha256sum` reports on the `.gz`
-/// release asset, or on the plain file when the source is not gzipped.
-/// A set-but-empty variable counts as unset, like the boolean toggles.
-fn pinned_archive_sha256() -> Option<String> {
-  let value = env::var("RUSTY_V8_ARCHIVE_SHA256").ok()?;
-  if value.is_empty() {
-    return None;
-  }
-  if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-    panic!(
-      "RUSTY_V8_ARCHIVE_SHA256 must be 64 hexadecimal characters, got {value:?}"
-    );
-  }
-  Some(value)
-}
-
 /// With a hash pinned, check a local source archive against it before use.
 fn verify_pinned_source(
   path: &Path,
@@ -1516,24 +1237,8 @@ fn try_download_artifact(
       }
     }
   }
-  // A configured mirror fails closed: mention the opt-in that would have
-  // allowed falling back to the upstream release.
-  let fallback_hint = if env::var("RUSTY_V8_MIRROR").is_ok()
-    && !env_bool("RUSTY_V8_MIRROR_FALLBACK")
-  {
-    " Set RUSTY_V8_MIRROR_FALLBACK=1 to fall back to the upstream GitHub \
-     release when the mirror misses."
-  } else {
-    ""
-  };
   Err(format!(
-    "Failed to fetch the V8 prebuilt artifact {}. Tried:\n{}\n\
-     If no prebuilt artifact is published for your target or version, \
-     compile V8 from source by setting V8_FROM_SOURCE=1. You can also point \
-     the build at an artifact via RUSTY_V8_ARCHIVE (static lib), a binding \
-     via RUSTY_V8_SRC_BINDING_URL or RUSTY_V8_SRC_BINDING_PATH (src binding \
-     only), a mirror via RUSTY_V8_MIRROR, or another release tag via \
-     RUSTY_V8_MIRROR_TAG.{fallback_hint}",
+    "Failed to fetch {}. Tried:\n{}",
     filename.display(),
     errors.join("\n")
   ))
@@ -1545,7 +1250,7 @@ fn download_file(
   cache_key: Option<&str>,
   expected_archive_sha256: Option<&str>,
 ) -> Result<(), String> {
-  if !is_remote_url(url) {
+  if !url.starts_with("https://") {
     verify_pinned_source(Path::new(url), expected_archive_sha256)?;
     copy_archive(url, filename)?;
     // Local copies are not recorded in the checksum file; remove any stale
@@ -1709,71 +1414,6 @@ fn download_file(
   Ok(())
 }
 
-fn download_static_lib_binaries() {
-  let dir = static_lib_dir();
-  fs::create_dir_all(&dir)
-    .unwrap_or_else(|e| panic!("failed to create {}: {e}", dir.display()));
-  println!("cargo:rustc-link-search={}", dir.display());
-
-  // RUSTY_V8_SKIP_DOWNLOAD skips fetching the static library (including from
-  // RUSTY_V8_ARCHIVE) so that `cargo check` and rust-analyzer can resolve the
-  // crate without the prebuilt artifact. The (small) src binding file is
-  // still fetched; only linking requires the static library. A library left
-  // behind by a previous build is linked as usual.
-  if env_bool("RUSTY_V8_SKIP_DOWNLOAD") {
-    if static_lib_path().exists() {
-      println!(
-        "cargo:warning=RUSTY_V8_SKIP_DOWNLOAD is set; using the existing {} \
-         as-is (it may be stale)",
-        static_lib_path().display()
-      );
-      if pinned_archive_sha256().is_some() {
-        println!(
-          "cargo:warning=RUSTY_V8_ARCHIVE_SHA256 is not verified when \
-           RUSTY_V8_SKIP_DOWNLOAD is set"
-        );
-      }
-    } else {
-      println!(
-        "cargo:warning=RUSTY_V8_SKIP_DOWNLOAD is set; the V8 static library \
-         was not downloaded. `cargo check` will work, but linking will fail \
-         with 'could not find native static library `rusty_v8`' until this \
-         is built again without RUSTY_V8_SKIP_DOWNLOAD"
-      );
-    }
-    return;
-  }
-
-  let target = env::var("TARGET").unwrap();
-  let profile = prebuilt_profile();
-  let features = prebuilt_features_suffix();
-  let lib_name = static_lib_name(&format!("{features}_{profile}_{target}"));
-  let gz_name = format!("{lib_name}.gz");
-  let expected_sha256 = pinned_archive_sha256();
-
-  // RUSTY_V8_ARCHIVE short-circuits the mirror/upstream candidates entirely:
-  // it points at exactly one archive, or at a directory to look up the
-  // expected artifact filename in. The cargo-home cache is only keyed for
-  // candidate URLs, not for explicit overrides.
-  let (urls, cache_key) =
-    if let Ok(custom_archive) = env::var("RUSTY_V8_ARCHIVE") {
-      (archive_urls(&custom_archive, &gz_name, &lib_name), None)
-    } else {
-      (
-        artifact_url_candidates(&gz_name),
-        Some(artifact_cache_key(&gz_name)),
-      )
-    };
-  println!("static lib URLs: {urls:?}");
-
-  download_artifact(
-    &urls,
-    &static_lib_path(),
-    cache_key.as_deref(),
-    expected_sha256.as_deref(),
-  );
-}
-
 fn decompress_to_writer<R, W>(input: &mut R, output: &mut W) -> io::Result<()>
 where
   R: Read,
@@ -1878,22 +1518,6 @@ fn copy_archive_to(url: &str, dst_path: &Path) -> Result<(), String> {
   Ok(())
 }
 
-fn inspector_archive_uses_custom_libcxx() -> bool {
-  if env_bool("V8_FROM_SOURCE") {
-    let args = fs::read_to_string(build_dir().join("gn_out/args.gn"))
-      .expect("read GN configuration for the Inspector client ABI");
-    return args.lines().any(|line| {
-      line.split_once('=').is_some_and(|(key, value)| {
-        key.trim() == "use_custom_libcxx" && value.trim() == "true"
-      })
-    });
-  }
-
-  // The upstream release filenames do not distinguish the libc++ feature.
-  // A custom archive uses the same library selection as print_link_flags.
-  env::var_os("RUSTY_V8_ARCHIVE").is_none() || uses_custom_libcxx()
-}
-
 fn uses_custom_libcxx() -> bool {
   env::var_os("CARGO_FEATURE_USE_CUSTOM_LIBCXX").is_some()
     && !env::var("GN_ARGS").is_ok_and(|gn_args| {
@@ -1950,96 +1574,6 @@ fn print_link_flags() {
       println!("cargo:rustc-link-lib=dylib=msvcprt");
     }
   }
-}
-
-fn print_prebuilt_src_binding_path() {
-  let source = resolve_binding_source(
-    env::var("RUSTY_V8_SRC_BINDING_PATH").ok(),
-    env::var("RUSTY_V8_SRC_BINDING_URL").ok(),
-  );
-  if let BindingSource::Path(binding) = source {
-    println!("cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={binding}");
-    return;
-  }
-
-  let target = env::var("TARGET").unwrap();
-  let profile = prebuilt_profile();
-  let features = prebuilt_features_suffix();
-  let name = format!("src_binding{features}_{profile}_{target}.rs");
-
-  let src_binding_path = get_dirs().root.join("gen").join(name.clone());
-
-  // A RUSTY_V8_ARCHIVE directory holds release assets by filename, so it is
-  // the authoritative source for the binding too: no mirror/upstream
-  // fallback, so an offline setup that configured only the directory never
-  // silently reaches the network.
-  let archive_dir = env::var("RUSTY_V8_ARCHIVE")
-    .ok()
-    .filter(|archive| Path::new(archive).is_dir());
-
-  // The generated binding ships in the published crate under `gen/`. Download
-  // it when an explicit URL, a mirror, or an archive directory is
-  // configured, or when the file does not exist (e.g. a git checkout), so a
-  // missing binding surfaces as a build script error rather than a confusing
-  // `include!` failure.
-  if !matches!(source, BindingSource::Candidates)
-    || env::var("RUSTY_V8_MIRROR").is_ok()
-    || archive_dir.is_some()
-    || !src_binding_path.exists()
-  {
-    if let Some(parent) = src_binding_path.parent() {
-      fs::create_dir_all(parent).unwrap_or_else(|e| {
-        panic!("failed to create {}: {e}", parent.display())
-      });
-    }
-    // RUSTY_V8_SRC_BINDING_URL short-circuits the candidates, mirroring
-    // RUSTY_V8_ARCHIVE for the static lib.
-    let (urls, cache_key) = match (&source, &archive_dir) {
-      (BindingSource::Url(url), _) => (vec![url.clone()], None),
-      (_, Some(archive)) => (
-        vec![
-          Path::new(archive)
-            .join(&name)
-            .to_string_lossy()
-            .into_owned(),
-        ],
-        None,
-      ),
-      _ => (
-        artifact_url_candidates(&name),
-        Some(artifact_cache_key(&name)),
-      ),
-    };
-    if let Err(error) = try_download_artifact(
-      &urls,
-      &src_binding_path,
-      cache_key.as_deref(),
-      None,
-    ) {
-      // Under RUSTY_V8_SKIP_DOWNLOAD a stale-but-usable binding beats a
-      // failed refresh: dev contexts pointed at an incomplete mirror still
-      // need `cargo check` to pass. The same applies to an archive
-      // directory that lacks the binding file. A failed fetch never
-      // truncates the existing file (downloads land in a scratch file that
-      // is only renamed into place on success).
-      if (env_bool("RUSTY_V8_SKIP_DOWNLOAD") || archive_dir.is_some())
-        && src_binding_path.exists()
-      {
-        println!(
-          "cargo:warning=could not refresh the src binding, using the \
-           existing {} as-is (it may be stale)",
-          src_binding_path.display()
-        );
-      } else {
-        panic!("{error}");
-      }
-    }
-  }
-
-  println!(
-    "cargo:rustc-env=RUSTY_V8_SRC_BINDING_PATH={}",
-    src_binding_path.display()
-  );
 }
 
 // Chromium depot_tools contains helpers
@@ -2479,155 +2013,6 @@ edge [fontsize=10]
     assert!(clang_resource_dir(&clang_bin).is_err());
   }
 
-  const TEST_VARS: UrlVars = UrlVars {
-    tag: "v139.0.0",
-    version: "140.0.0",
-    target: "x86_64-unknown-linux-gnu",
-    profile: "release",
-    features: "_ptrcomp",
-    file: "librusty_v8_ptrcomp_release_x86_64-unknown-linux-gnu.a.gz",
-  };
-
-  #[test]
-  fn test_resolved_tag() {
-    assert_eq!(resolved_tag(None, "140.0.0"), "v140.0.0");
-    // Overrides are used verbatim: no `v` is prepended.
-    assert_eq!(resolved_tag(Some("nightly"), "140.0.0"), "nightly");
-    assert_eq!(resolved_tag(Some("v139.0.0"), "140.0.0"), "v139.0.0");
-  }
-
-  #[test]
-  fn test_expand_url_template() {
-    assert_eq!(
-      expand_url_template(
-        "https://ex.com/{tag}/{version}/{target}/{profile}{features}/{file}",
-        &TEST_VARS
-      ),
-      "https://ex.com/v139.0.0/140.0.0/x86_64-unknown-linux-gnu/\
-       release_ptrcomp/librusty_v8_ptrcomp_release_x86_64-unknown-linux-gnu.a.gz"
-    );
-  }
-
-  #[test]
-  fn test_candidate_urls_no_mirror() {
-    assert_eq!(
-      candidate_urls(None, false, &TEST_VARS),
-      vec![format!(
-        "{DEFAULT_ARTIFACT_BASE}/v139.0.0/{}",
-        TEST_VARS.file
-      )]
-    );
-  }
-
-  #[test]
-  fn test_candidate_urls_http_mirror() {
-    // A remote base mirror keeps the `{base}/{tag}/{file}` layout and fails
-    // closed: no flat layout for remote mirrors, no upstream fallback.
-    assert_eq!(
-      candidate_urls(Some("https://mirror.example"), false, &TEST_VARS),
-      vec![format!(
-        "https://mirror.example/v139.0.0/{}",
-        TEST_VARS.file
-      )]
-    );
-  }
-
-  #[test]
-  fn test_candidate_urls_filesystem_mirror() {
-    // Filesystem mirrors additionally try the flat `{base}/{file}` layout.
-    assert_eq!(
-      candidate_urls(Some("/opt/cache"), false, &TEST_VARS),
-      vec![
-        format!("/opt/cache/v139.0.0/{}", TEST_VARS.file),
-        format!("/opt/cache/{}", TEST_VARS.file),
-      ]
-    );
-  }
-
-  #[test]
-  fn test_candidate_urls_template_mirror() {
-    // A template mirror is used verbatim after substitution; no tag/flat
-    // variants are derived from it.
-    assert_eq!(
-      candidate_urls(
-        Some("https://mirror.example/artifacts/{version}/{file}"),
-        false,
-        &TEST_VARS
-      ),
-      vec![format!(
-        "https://mirror.example/artifacts/140.0.0/{}",
-        TEST_VARS.file
-      )]
-    );
-  }
-
-  #[test]
-  fn test_archive_urls_file() {
-    // A non-directory value is used verbatim, whether it exists or not.
-    assert_eq!(
-      archive_urls("/path/to/custom_archive.a.gz", "lib.a.gz", "lib.a"),
-      vec!["/path/to/custom_archive.a.gz".to_string()]
-    );
-    assert_eq!(
-      archive_urls("https://ex.com/lib.a.gz", "lib.a.gz", "lib.a"),
-      vec!["https://ex.com/lib.a.gz".to_string()]
-    );
-  }
-
-  #[test]
-  fn test_archive_urls_directory() {
-    // A directory is searched for the expected artifact filename, gzipped
-    // first, then plain.
-    let dir = env::temp_dir()
-      .join(format!("rusty_v8_archive_dir_{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    assert_eq!(
-      archive_urls(dir.to_str().unwrap(), "lib.a.gz", "lib.a"),
-      vec![
-        dir.join("lib.a.gz").to_string_lossy().into_owned(),
-        dir.join("lib.a").to_string_lossy().into_owned(),
-      ]
-    );
-    fs::remove_dir_all(&dir).unwrap();
-  }
-
-  #[test]
-  fn test_resolve_binding_source_precedence() {
-    // RUSTY_V8_SRC_BINDING_PATH wins over RUSTY_V8_SRC_BINDING_URL.
-    assert_eq!(
-      resolve_binding_source(
-        Some("/gen/binding.rs".into()),
-        Some("https://ex.com/binding.rs".into())
-      ),
-      BindingSource::Path("/gen/binding.rs".into())
-    );
-    assert_eq!(
-      resolve_binding_source(None, Some("https://ex.com/binding.rs".into())),
-      BindingSource::Url("https://ex.com/binding.rs".into())
-    );
-    assert_eq!(
-      resolve_binding_source(None, None),
-      BindingSource::Candidates
-    );
-    // A set-but-empty URL counts as unset.
-    assert_eq!(
-      resolve_binding_source(None, Some(String::new())),
-      BindingSource::Candidates
-    );
-  }
-
-  #[test]
-  fn test_cache_key_derivation() {
-    // The cargo-home cache file name is the escaped `<tag>/<file>` key, so
-    // it does not depend on which mirror served the bytes.
-    assert_eq!(
-      replace_non_alphanumeric(
-        "v139.0.0/librusty_v8_release_aarch64-apple-darwin.a.gz"
-      ),
-      "v139_0_0_librusty_v8_release_aarch64_apple_darwin_a_gz"
-    );
-  }
-
   #[test]
   fn test_sha256_vectors() {
     // FIPS 180-4 test vectors.
@@ -2753,26 +2138,6 @@ edge [fontsize=10]
 
     fs::remove_file(&path).unwrap();
     let _ = fs::remove_file(static_checksum_path(&path));
-  }
-
-  #[test]
-  fn test_candidate_urls_mirror_fallback() {
-    // RUSTY_V8_MIRROR_FALLBACK=1 appends the upstream release after the
-    // mirror entries.
-    assert_eq!(
-      candidate_urls(Some("/opt/cache"), true, &TEST_VARS),
-      vec![
-        format!("/opt/cache/v139.0.0/{}", TEST_VARS.file),
-        format!("/opt/cache/{}", TEST_VARS.file),
-        format!("{DEFAULT_ARTIFACT_BASE}/v139.0.0/{}", TEST_VARS.file),
-      ]
-    );
-    // Without a mirror the flag changes nothing: upstream is the only
-    // candidate either way.
-    assert_eq!(
-      candidate_urls(None, true, &TEST_VARS),
-      candidate_urls(None, false, &TEST_VARS)
-    );
   }
 
   #[test]

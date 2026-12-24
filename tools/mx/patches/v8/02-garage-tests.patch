@@ -1,0 +1,15 @@
+V8 built inside another project: the golden tests of its garage experiment name d8 at the root of V8's own checkout.
+
+diff --git a/experimental/garage/BUILD.gn b/experimental/garage/BUILD.gn
+index 2771048a..1668e99b 100644
+--- a/experimental/garage/BUILD.gn
++++ b/experimental/garage/BUILD.gn
+@@ -157,7 +157,7 @@ if (_garage_has_rust) {
+       ":garage_lib",
+       "//build/rust/std:test_support",
+     ]
+-    data_deps = [ "//:d8" ]
++    data_deps = [ "//v8:d8" ]
+     rustenv = _garage_rustenv
+   }
+ 

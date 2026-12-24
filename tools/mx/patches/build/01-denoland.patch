@@ -1,0 +1,84 @@
+From denoland/chromium_build, which the bindings are built on: no relocations in the experimental short form, no SSE3 flag for a
+host of another kind, bindgen with TARGET set as cargo sets it, and the Windows SDK that GitHub's runners have.
+
+diff --git a/config/compiler/BUILD.gn b/config/compiler/BUILD.gn
+index 21eeb6f0a..4f92f7b67 100644
+--- a/config/compiler/BUILD.gn
++++ b/config/compiler/BUILD.gn
+@@ -674,7 +674,7 @@ config("compiler") {
+     # It also causes segfault on Linux s390x:
+     # https://github.com/llvm/llvm-project/issues/149511
+     if (is_linux && use_lld && current_cpu != "arm" && current_cpu != "s390x") {
+-      cflags += [ "-Wa,--crel,--allow-experimental-crel" ]
++      # cflags += [ "-Wa,--crel,--allow-experimental-crel" ]
+     }
+ 
+     # TODO(crbug.com/587906184): Remove once issues are resolved.
+diff --git a/config/win/BUILD.gn b/config/win/BUILD.gn
+index 1edf10346..60db45d32 100644
+--- a/config/win/BUILD.gn
++++ b/config/win/BUILD.gn
+@@ -120,7 +120,8 @@ config("compiler") {
+     # microarchitecture. MSVC only supports a subset of architectures, and the
+     # next step after SSE2 will be AVX.
+     if (current_cpu == "x86" || current_cpu == "x64") {
+-      cflags += [ "-msse3" ]
++      # TODO(littledivy): current_cpu is set to rust_host_toolchain_arch for clang toolchain?
++      # cflags += [ "-msse3" ]
+     }
+ 
+     # Enable ANSI escape codes if something emulating them is around (cmd.exe
+@@ -305,7 +306,7 @@ config("runtime_library") {
+ # manually override this config for their compiles.
+ config("winver") {
+   defines = [
+-    "NTDDI_VERSION=NTDDI_WIN11_BR",
++    "NTDDI_VERSION=NTDDI_WIN11_GE",  # rusty_v8: SDK 10.0.26100
+ 
+     # We can't say `=_WIN32_WINNT_WIN10` here because some files do
+     # `#if WINVER < 0x0600` without including windows.h before,
+diff --git a/rust/gni_impl/run_bindgen.py b/rust/gni_impl/run_bindgen.py
+index 1d57eaadd..918c3d216 100755
+--- a/rust/gni_impl/run_bindgen.py
++++ b/rust/gni_impl/run_bindgen.py
+@@ -90,10 +90,10 @@ def main():
+     # if it's set. In practice we've seen a case where someone had the value set
+     # in their build environment with no intention of it reaching bindgen, leading
+     # to a hard-to-debug build error.
+-    if 'TARGET' in os.environ:
+-        sys.exit(
+-            'ERROR: saw TARGET in environment, remove to avoid bindgen failures'
+-        )
++    #if 'TARGET' in os.environ:
++    #    sys.exit(
++    #        'ERROR: saw TARGET in environment, remove to avoid bindgen failures'
++    #    )
+ 
+     with contextlib.ExitStack() as stack:
+         # Args passed to the actual bindgen cli
+diff --git a/toolchain/win/setup_toolchain.py b/toolchain/win/setup_toolchain.py
+index 34be00a45..8a7530855 100644
+--- a/toolchain/win/setup_toolchain.py
++++ b/toolchain/win/setup_toolchain.py
+@@ -21,7 +21,7 @@ import action_helpers
+ import gn_helpers
+ 
+ SCRIPT_DIR = os.path.dirname(__file__)
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'  # rusty_v8: SDK on GitHub's Windows runners
+ MSVC_DIR = re.compile('^.*/VC/Tools/MSVC/[^/]+/include$')
+ WINDOWS_KITS_DIR = re.compile(r'^(.*/Windows Kits/\d+/Include/[^/]+)/.*')
+ 
+diff --git a/vs_toolchain.py b/vs_toolchain.py
+index 869b76492..9f7b10cc4 100755
+--- a/vs_toolchain.py
++++ b/vs_toolchain.py
+@@ -60,7 +60,7 @@ from gn_helpers import ToGNString
+ #   Make sure any version numbers in the documentation match the code.
+ #
+ TOOLCHAIN_HASH = '3bfcb536c8'
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'  # rusty_v8: SDK on GitHub's Windows runners
+ 
+ # Visual Studio versions are listed in descending order of priority.
+ # The first version is assumed by this script to be the one that is packaged,

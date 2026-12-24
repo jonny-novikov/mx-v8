@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -29,6 +30,7 @@
 #include "v8-platform.h"
 #include "v8-profiler.h"
 #include "v8.h"
+#include "v8/src/api/api-inl.h"
 #include "v8/src/execution/isolate-inl.h"
 #include "v8/src/execution/isolate.h"
 #include "v8/src/execution/microtask-queue.h"
@@ -36,6 +38,8 @@
 #include "v8/src/heap/base-page.h"
 #include "v8/src/heap/memory-chunk-inl.h"
 #include "v8/src/libplatform/default-platform.h"
+#include "v8/src/objects/js-objects-inl.h"
+#include "v8/src/objects/lookup-inl.h"
 
 using namespace support;
 
@@ -52,6 +56,11 @@ constexpr size_t handle_scope_size = 4;
 #else
 constexpr size_t handle_scope_size = 3;
 #endif
+
+// The root that v8__Module__SetSyntheticModuleExportUninitialized writes, in
+// src/module_ext.cc, which sees V8's public headers only.
+static_assert(static_cast<int>(v8::internal::RootIndex::kTdzHoleValue) == 40,
+              "V8 moved a root; update kTdzHoleValueRootIndex");
 
 static_assert(sizeof(two_pointers_t) ==
                   sizeof(std::shared_ptr<v8::BackingStore>),
@@ -1745,13 +1754,13 @@ void v8__ObjectTemplate__SetNamedPropertyHandler(
 }
 
 void v8__ObjectTemplate__SetIndexedPropertyHandler(
-    const v8::ObjectTemplate& self, v8::IndexedPropertyGetterCallbackV2 getter,
+    const v8::ObjectTemplate& self, v8::IndexedPropertyGetterCallback getter,
     v8::IndexedPropertySetterCallback setter,
-    v8::IndexedPropertyQueryCallbackV2 query,
-    v8::IndexedPropertyDeleterCallbackV2 deleter,
+    v8::IndexedPropertyQueryCallback query,
+    v8::IndexedPropertyDeleterCallback deleter,
     v8::IndexedPropertyEnumeratorCallback enumerator,
     v8::IndexedPropertyDefinerCallback definer,
-    v8::IndexedPropertyDescriptorCallbackV2 descriptor,
+    v8::IndexedPropertyDescriptorCallback descriptor,
     const v8::Value* data_or_null, v8::PropertyHandlerFlags flags) {
   ptr_to_local(&self)->SetHandler(v8::IndexedPropertyHandlerConfiguration(
       getter, setter, query, deleter, enumerator, definer, descriptor,
@@ -2030,9 +2039,34 @@ void v8__Object__SetInternalField(const v8::Object& self, int index,
   ptr_to_local(&self)->SetInternalField(index, ptr_to_local(&data));
 }
 
+// Since V8 16.0 the access check of a window guards private symbols too. They
+// are what Rust notes on an object and no script can reach them, so here the
+// lookup of one starts behind that check, as V8 did it before. That is no error
+// for a window between two documents either, which has no context to keep a note.
+// Empty for an object without an access check. All else is as in V8's own
+// functions, in v8/src/api/api.cc, and they serve every other object.
+static std::optional<i::LookupIterator> lookup_behind_access_check(
+    const v8::Object& self, const v8::Private& key) {
+  const auto object = v8::Utils::OpenDirectHandle(&self);
+  if (!object->map()->is_access_check_needed()) return {};
+  const auto receiver = i::Cast<i::JSObject>(object);
+  i::LookupIterator it(
+      i::Isolate::Current(), receiver,
+      v8::Utils::OpenDirectHandle(reinterpret_cast<const v8::Name*>(&key)),
+      receiver);
+  while (it.state() == i::LookupIterator::ACCESS_CHECK) it.Next();
+  return it;
+}
+
 const v8::Value* v8__Object__GetPrivate(const v8::Object& self,
                                         const v8::Context& context,
                                         const v8::Private& key) {
+  if (auto it = lookup_behind_access_check(self, key)) {
+    v8::PrepareForExecutionScope api_scope{
+        ptr_to_local(&context), i::RuntimeCallCounterId::kAPI_Object_Get};
+    return maybe_local_to_ptr(
+        api_scope.EscapeMaybe(i::Object::GetProperty(&*it)));
+  }
   return maybe_local_to_ptr(ptr_to_local(&self)->GetPrivate(
       ptr_to_local(&context), ptr_to_local(&key)));
 }
@@ -2041,6 +2075,16 @@ MaybeBool v8__Object__SetPrivate(const v8::Object& self,
                                  const v8::Context& context,
                                  const v8::Private& key,
                                  const v8::Value& value) {
+  if (auto it = lookup_behind_access_check(self, key)) {
+    v8::EnterV8NoScriptScope<> api_scope{
+        it->isolate(), ptr_to_local(&context),
+        i::RuntimeCallCounterId::kAPI_Object_SetPrivate};
+    const bool is_set =
+        !i::JSObject::DefineOwnPropertyIgnoreAttributes(
+             &*it, v8::Utils::OpenDirectHandle(&value), i::DONT_ENUM)
+             .is_null();
+    return maybe_to_maybe_bool(is_set ? v8::Just(true) : v8::Nothing<bool>());
+  }
   return maybe_to_maybe_bool(ptr_to_local(&self)->SetPrivate(
       ptr_to_local(&context), ptr_to_local(&key), ptr_to_local(&value)));
 }
@@ -2048,6 +2092,13 @@ MaybeBool v8__Object__SetPrivate(const v8::Object& self,
 MaybeBool v8__Object__DeletePrivate(const v8::Object& self,
                                     const v8::Context& context,
                                     const v8::Private& key) {
+  if (auto it = lookup_behind_access_check(self, key)) {
+    v8::EnterV8NoScriptScope<> api_scope{
+        it->isolate(), ptr_to_local(&context),
+        i::RuntimeCallCounterId::kAPI_Object_Delete};
+    return maybe_to_maybe_bool(
+        i::JSReceiver::DeleteProperty(&*it, i::LanguageMode::kSloppy));
+  }
   return maybe_to_maybe_bool(ptr_to_local(&self)->DeletePrivate(
       ptr_to_local(&context), ptr_to_local(&key)));
 }
@@ -2055,6 +2106,12 @@ MaybeBool v8__Object__DeletePrivate(const v8::Object& self,
 MaybeBool v8__Object__HasPrivate(const v8::Object& self,
                                  const v8::Context& context,
                                  const v8::Private& key) {
+  if (auto it = lookup_behind_access_check(self, key)) {
+    v8::EnterV8Scope<> api_scope{
+        it->isolate(), ptr_to_local(&context),
+        i::RuntimeCallCounterId::kAPI_Object_HasOwnProperty};
+    return maybe_to_maybe_bool(v8::Just(it->IsFound()));
+  }
   return maybe_to_maybe_bool(ptr_to_local(&self)->HasPrivate(
       ptr_to_local(&context), ptr_to_local(&key)));
 }
@@ -2355,11 +2412,13 @@ void v8__BigInt__ToWordsArray(const v8::BigInt& self, int* sign_bit,
 
 const v8::ArrayBuffer* v8__ArrayBufferView__Buffer(
     const v8::ArrayBufferView& self) {
-  return local_to_ptr(ptr_to_local(&self)->Buffer());
+  // The buffer may be a SharedArrayBuffer, which Rust also gets as ArrayBuffer.
+  return static_cast<const v8::ArrayBuffer*>(
+      local_to_ptr(ptr_to_local(&self)->GetBuffer()));
 }
 
 const void* v8__ArrayBufferView__Buffer__Data(const v8::ArrayBufferView& self) {
-  return ptr_to_local(&self)->Buffer()->Data();
+  return ptr_to_local(&self)->GetBuffer()->Data();
 }
 
 size_t v8__ArrayBufferView__ByteLength(const v8::ArrayBufferView& self) {
@@ -2569,7 +2628,7 @@ void* v8__Context__GetAlignedPointerFromEmbedderData(
 void v8__Context__SetAlignedPointerInEmbedderData(v8::Context& self, int index,
                                                   void* value,
                                                   v8::EmbedderDataTypeTag tag) {
-  ptr_to_local(&self)->SetAlignedPointerInEmbedderData(index, value, tag);
+  ptr_to_local(&self)->SetAlignedPointerInEmbedderDataV2(index, value, tag);
 }
 
 const v8::Value* v8__Context__GetEmbedderData(const v8::Context& self,
@@ -2579,7 +2638,7 @@ const v8::Value* v8__Context__GetEmbedderData(const v8::Context& self,
 
 void v8__Context__SetEmbedderData(v8::Context& self, int index,
                                   const v8::Value* value) {
-  ptr_to_local(&self)->SetEmbedderData(index, ptr_to_local(value));
+  ptr_to_local(&self)->SetEmbedderDataV3(index, ptr_to_local(value));
 }
 
 const v8::Data* v8__Context__GetDataFromSnapshotOnce(v8::Context& self,
@@ -2983,7 +3042,7 @@ function_callback_info_parts_t v8__FunctionCallbackInfo__GetParts(
 
 const v8::Value* v8__FunctionCallbackInfo__Data(
     const v8::FunctionCallbackInfo<v8::Value>& self) {
-  return local_to_ptr(self.Data());
+  return local_to_ptr(self.Data().As<v8::Value>());
 }
 
 const v8::Value* v8__FunctionCallbackInfo__NewTarget(
@@ -3024,7 +3083,7 @@ v8::Isolate* v8__PropertyCallbackInfo__GetIsolate(
 
 const v8::Value* v8__PropertyCallbackInfo__Data(
     const v8::PropertyCallbackInfo<v8::Value>& self) {
-  return local_to_ptr(self.Data());
+  return local_to_ptr(self.Data().As<v8::Value>());
 }
 
 const v8::Object* v8__PropertyCallbackInfo__Holder(
@@ -3052,8 +3111,9 @@ const v8::RegExp* v8__RegExp__New(const v8::Context& context,
 
 const v8::Object* v8__RegExp__Exec(v8::RegExp& self, const v8::Context& context,
                                    const v8::String& subject) {
-  return maybe_local_to_ptr(
-      self.Exec(ptr_to_local(&context), ptr_to_local(&subject)));
+  // An array, or null when nothing matches, which Rust also gets as Object.
+  return static_cast<const v8::Object*>(maybe_local_to_ptr(
+      self.Exec(ptr_to_local(&context), ptr_to_local(&subject))));
 }
 
 // The largest value v8::RegExp::NewWithBacktrackLimit accepts. It ApiChecks
@@ -4641,7 +4701,8 @@ bool v8__ModuleCachingInterface__SetCachedCompiledModuleBytes(
 
 const v8::ArrayBuffer* v8__WasmMemoryObject__Buffer(
     const v8::WasmMemoryObject& self) {
-  return local_to_ptr(ptr_to_local(&self)->Buffer());
+  return static_cast<const v8::ArrayBuffer*>(
+      local_to_ptr(ptr_to_local(&self)->GetBuffer()));
 }
 
 using HeapSnapshotCallback = bool (*)(void*, const char*, size_t);
