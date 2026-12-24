@@ -8,7 +8,7 @@ here: the build fetches it from Google and applies the two small [patches](tools
 |---|---|
 | V8 | 16.0.141.27, the V8 of Chromium 160 ([`v8.json`](tools/mx/v8.json)) |
 | Bindings | [Lexmount's fork](https://github.com/lexmount/moli_v8) of [rusty_v8](https://github.com/denoland/rusty_v8) 158.1.0, at `ccb36a8` |
-| Systems | Linux x64. To come: Linux on ARM, macOS on x64 and ARM, Windows on x64 ([`targets.txt`](tools/mx/targets.txt)) |
+| Systems | Linux and macOS on x64 and ARM, Windows on x64 ([`targets.txt`](tools/mx/targets.txt)) |
 
 ## Use it
 
@@ -45,7 +45,7 @@ Write a new name into `release-tag`, commit, and start [the workflow V8](.github
 system, runs the bindings' tests on Linux x64, macOS on ARM and Windows, and makes the release only when all of it passes. Without
 `release` it does the same and keeps the files for a week.
 
-The first release, `v8-16.0.141.27-r1`, was built and tested by hand and has Linux x64 only.
+The first release, `v8-16.0.141.27-r1`, was built and tested by hand and has Linux x64 only; commit `95efc5a` downloads it.
 
 ## Move to another V8
 
