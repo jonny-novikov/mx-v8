@@ -8,7 +8,7 @@
     v8.py test TARGET         runs the bindings' own tests on that build, on a machine of that kind
     v8.py licences            writes dist/LICENSES.txt: the licences of all that the library is made of
     v8.py matrix              prints targets.txt as the matrix of a GitHub workflow
-    v8.py sums DIR            checks that DIR holds a whole release, and writes its SHA256SUMS
+    v8.py sums DIR            checks that DIR holds a whole release, and writes its SHA256SUMS; `sums DIR TARGET...` for one of fewer
     v8.py tag                 prints the name of the release that the bindings here download
 """
 
@@ -193,8 +193,8 @@ def licences() -> None:
     print(f"{len(whole)} licences of {len(files)} files")
 
 
-def sums(folder: Path) -> None:
-    wanted = {LICENCES, *(name for target in TARGETS for name in assets(target))}
+def sums(folder: Path, targets: list[str]) -> None:
+    wanted = {LICENCES, *(name for target in targets for name in assets(target))}
     there = {file.name for file in folder.iterdir() if file.stat().st_size} - {"SHA256SUMS"}
     if wanted != there:
         sys.exit(f"missing: {sorted(wanted - there)}, too many: {sorted(there - wanted)}")
@@ -222,8 +222,8 @@ def main() -> None:
             print((HERE / "release-tag").read_text().strip())
         case ["matrix"]:
             print(json.dumps({"include": [{"target": target, "runner": runner} for target, runner in TARGETS.items()]}))
-        case ["sums", folder]:
-            sums(Path(folder))
+        case ["sums", folder, *targets] if set(targets) <= set(TARGETS):
+            sums(Path(folder), targets or list(TARGETS))
         case _:
             sys.exit(__doc__)
 

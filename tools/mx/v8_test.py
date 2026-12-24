@@ -68,17 +68,28 @@ class V8Test(unittest.TestCase):
             names = [name for target in v8.TARGETS for name in v8.assets(target)] + [v8.LICENCES]
             for name in names:
                 Path(folder, name).write_text(name)
-            v8.sums(Path(folder))
+            v8.sums(Path(folder), list(v8.TARGETS))
             lines = Path(folder, "SHA256SUMS").read_text().splitlines()
             self.assertEqual([line.split("  ")[1] for line in lines], sorted(names))
-            v8.sums(Path(folder))
+            v8.sums(Path(folder), list(v8.TARGETS))
             Path(folder, names[0]).write_text("")
             with self.assertRaisesRegex(SystemExit, f"missing: .*{names[0]}"):
-                v8.sums(Path(folder))
+                v8.sums(Path(folder), list(v8.TARGETS))
             Path(folder, names[0]).write_text("back")
             Path(folder, "other").write_text("other")
             with self.assertRaisesRegex(SystemExit, "too many: .*other"):
-                v8.sums(Path(folder))
+                v8.sums(Path(folder), list(v8.TARGETS))
+
+    def test_a_release_of_one_target_has_its_two_files_and_the_licences(self):
+        linux = "x86_64-unknown-linux-gnu"
+        with tempfile.TemporaryDirectory() as folder:
+            for name in (names := sorted([*v8.assets(linux), v8.LICENCES])):
+                Path(folder, name).write_text(name)
+            v8.sums(Path(folder), [linux])
+            lines = Path(folder, "SHA256SUMS").read_text().splitlines()
+            self.assertEqual([line.split("  ")[1] for line in lines], names)
+            with self.assertRaisesRegex(SystemExit, "missing: .*apple"):
+                v8.sums(Path(folder), list(v8.TARGETS))
 
     def test_a_target_that_is_not_listed_is_not_built(self):
         with self.assertRaisesRegex(SystemExit, "does not name aarch64-apple-ios"):
