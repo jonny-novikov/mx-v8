@@ -1,7 +1,7 @@
 {
-  "version": "16.0.141.27",
-  "revision": "0270a46d728e10b4a1c09f079da0fcf6b4bd2ff8",
-  "chromium": "160.0.8195.45",
+  "version": "16.0.141.32",
+  "revision": "01ea1430edb06e8a75d8993ff23c27b7c857453d",
+  "chromium": "160.0.8195.85",
   "features": ["v8_enable_sandbox"],
   "settings": {
     "v8_enable_javascript_promise_hooks": false,

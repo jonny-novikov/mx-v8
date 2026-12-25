@@ -6,7 +6,7 @@ here: the build fetches it from Google and applies the two small [patches](tools
 
 | | |
 |---|---|
-| V8 | 16.0.141.27, the V8 of Chromium 160 ([`v8.json`](tools/mx/v8.json)) |
+| V8 | 16.0.141.32, the V8 of Chromium 160 ([`v8.json`](tools/mx/v8.json)) |
 | Bindings | [Lexmount's fork](https://github.com/lexmount/moli_v8) of [rusty_v8](https://github.com/denoland/rusty_v8) 158.1.0, at `ccb36a8` |
 | Systems | Linux and macOS on x64 and ARM; Windows on x64 has no release yet ([`targets.txt`](tools/mx/targets.txt)) |
 
