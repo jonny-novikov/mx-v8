@@ -47,7 +47,7 @@ def revision(source: Path) -> str:
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=source, text=True).rstrip()
 
-    if changed := git("status", "--porcelain", "--", "crates", "modules/mx-block"):
+    if changed := git("status", "--porcelain", "--", "crates", "modules/mx-block", "modules/mx-v8"):
         sys.exit(f"{source} has changes that are in no commit:\n{changed}")
     commit = git("rev-parse", "HEAD")
     if not git("branch", "--remotes", "--contains", commit):
