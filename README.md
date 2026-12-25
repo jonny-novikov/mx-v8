@@ -27,6 +27,14 @@ feature, or for a system that is not in the table, the build stops and says so.
 
 V8's sandbox takes no memory of Rust for an `ArrayBuffer`. Let V8 allocate it, and copy the bytes in.
 
+The library has ICU's data inside, so a program needs no `icudtl.dat`. The bindings' own tests do: two of them read
+`third_party/icu/common/icudtl.dat`, which comes with V8's sources. To run them on the library of a release:
+
+```sh
+python3 tools/mx/v8.py sources
+cargo test --release --locked --features v8_enable_sandbox --lib --tests -- --exact --skip ui
+```
+
 ## Build it
 
 ```sh
