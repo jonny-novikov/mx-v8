@@ -1329,64 +1329,35 @@ fn download_file(
       .map_err(|e| format!("failed to delete {}: {e}", tmpfile.display()))?;
   }
 
-  // Try downloading with deno first, then python, then curl.
+  // Try downloading with python first, then curl. Python is a V8 build
+  // dependency, so this saves us from adding a Rust HTTP client dependency.
   println!("Downloading {url}");
-  let status = which("deno").ok().and_then(|deno| {
-    println!("Trying with Deno...");
-    Command::new(deno)
-      .arg("eval")
-      .arg(
-        "const [url, path] = Deno.args; \
-         const resp = await fetch(url); \
-         if (!resp.ok) Deno.exit(1); \
-         const file = await Deno.open(path, { write: true, create: true }); \
-         await resp.body.pipeTo(file.writable);",
-      )
-      // Note: `deno eval` runs with all permissions implicitly granted and does
-      // not accept `--allow-*` flags, so passing them here makes `deno eval`
-      // error out ("unexpected argument '--allow-net'") and the download
-      // silently falls back to Python/curl.
-      .arg("--")
-      .arg(url)
-      .arg(&tmpfile)
-      .status()
-      .ok()
-      .filter(|s| s.success())
-  });
+  println!("Trying with Python...");
+  let python_status = Command::new(python())
+    .arg("./tools/download_file.py")
+    .arg("--url")
+    .arg(url)
+    .arg("--filename")
+    .arg(&tmpfile)
+    .status();
 
-  // Try downloading with python. Python is a V8 build dependency,
-  // so this saves us from adding a Rust HTTP client dependency.
-  let status = match status {
-    Some(status) => Some(status),
+  // Python is only a required dependency for `V8_FROM_SOURCE` builds.
+  // If python is not available, try falling back to curl. A missing curl
+  // binary is not fatal either; it counts as a failed download and falls
+  // through to the diagnostic below.
+  let status = match python_status {
+    Ok(status) if status.success() => Some(status),
     _ => {
-      println!("Trying with Python...");
-      let python_status = Command::new(python())
-        .arg("./tools/download_file.py")
-        .arg("--url")
-        .arg(url)
-        .arg("--filename")
+      println!("Python downloader failed, trying with curl.");
+      Command::new("curl")
+        .arg("-L")
+        .arg("-f")
+        .arg("-s")
+        .arg("-o")
         .arg(&tmpfile)
-        .status();
-
-      // Python is only a required dependency for `V8_FROM_SOURCE` builds.
-      // If python is not available, try falling back to curl. A missing curl
-      // binary is not fatal either; it counts as a failed download and falls
-      // through to the diagnostic below.
-      match python_status {
-        Ok(status) if status.success() => Some(status),
-        _ => {
-          println!("Python downloader failed, trying with curl.");
-          Command::new("curl")
-            .arg("-L")
-            .arg("-f")
-            .arg("-s")
-            .arg("-o")
-            .arg(&tmpfile)
-            .arg(url)
-            .status()
-            .ok()
-        }
-      }
+        .arg(url)
+        .status()
+        .ok()
     }
   };
 
@@ -1395,9 +1366,7 @@ fn download_file(
     if tmpfile.exists() {
       let _ = fs::remove_file(&tmpfile);
     }
-    return Err(
-      "no downloader (deno, python, curl) could fetch the URL".to_string(),
-    );
+    return Err("no downloader (python, curl) could fetch the URL".to_string());
   }
   if !tmpfile.exists() {
     return Err("downloader reported success but produced no file".to_string());
