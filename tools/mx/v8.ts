@@ -93,8 +93,9 @@ async function git(folder: string, args: readonly string[], tries = 1): Promise<
   }
 }
 
-async function fetchInto(folder: string, url: string, revision: string): Promise<void> {
-  if (exists(join(folder, '.git')) && (await git(folder, ['rev-parse', 'HEAD'])) === revision) return
+/** A folder at one revision of a repository. What a fetch that was cut off left there has no HEAD, and is fetched again. */
+export async function fetchInto(folder: string, url: string, revision: string): Promise<void> {
+  if (exists(join(folder, '.git')) && run('git', [...GIT, 'rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder }).stdout.trim() === revision) return
   remove(folder)
   mkdir(folder)
   await git(folder, ['init', '-q', '.'])

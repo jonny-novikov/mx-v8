@@ -4,7 +4,7 @@ import { exists, lines, mkdir, scratch, text, write } from 'mx:fs'
 import { join } from 'mx:path'
 import { output } from 'mx:proc'
 import { test } from 'mx:test'
-import { applyPatches, assets, dist, holdsVersion, LICENCES, PIN, settings, sums, TAG, TARGETS, wrongSettings } from './v8.ts'
+import { applyPatches, assets, dist, fetchInto, holdsVersion, LICENCES, PIN, settings, sums, TAG, TARGETS, wrongSettings } from './v8.ts'
 
 const LINUX = 'x86_64-unknown-linux-gnu'
 const WINDOWS = 'x86_64-pc-windows-msvc'
@@ -93,4 +93,20 @@ test('a patch is applied once, and one that does not fit stops', async () => {
   write(join(folder, 'a'), 'three\n')
   const failed = await applyPatches(folder, patches).then(() => '', String)
   match(failed, /patch does not apply/)
+})
+
+test('a fetch that was cut off is done again, and one that is there is kept', async () => {
+  const [theirs, ours] = [scratch('theirs-').path, join(scratch('ours-').path, 'folder')]
+  const git = (...args: string[]): string => output('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: theirs }).trim()
+  git('init', '-q', '.')
+  write(join(theirs, 'a'), 'one\n')
+  git('add', 'a')
+  git('commit', '-q', '-m', 'one')
+  const revision = git('rev-parse', 'HEAD')
+  output('git', ['init', '-q', ours])
+  await fetchInto(ours, theirs, revision)
+  equal(text(join(ours, 'a')), 'one\n')
+  write(join(ours, 'a'), 'patched\n')
+  await fetchInto(ours, theirs, revision)
+  equal(text(join(ours, 'a')), 'patched\n')
 })
