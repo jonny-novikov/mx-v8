@@ -18,7 +18,7 @@ env:
 
 jobs:
   plan:
-    # Four builds of an hour or more are free for a public repository only.
+    # Three builds of an hour or more are free for a public repository only.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     outputs:
@@ -70,7 +70,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libglib2.0-dev pkg-config g++-aarch64-linux-gnu
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev pkg-config
       - name: Fetch the sources
         run: mx exec tools/mx/v8.ts sources
       - name: Build
@@ -78,7 +78,7 @@ jobs:
       - name: Collect the licences
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: mx exec tools/mx/v8.ts licences
-      # The other two are built on a machine of another kind, which cannot run them.
+      # The third is built on a machine of another kind, which cannot run them.
       - name: Run the bindings' tests
         if: contains(fromJSON('["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]'), matrix.target)
         run: mx exec tools/mx/v8.ts test "$TARGET"

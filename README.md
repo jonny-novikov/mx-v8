@@ -8,7 +8,7 @@ here: the build fetches it from Google and applies the two small [patches](tools
 |---|---|
 | V8 | 16.0.141.32, the V8 of Chromium 160 ([`v8.json`](tools/mx/v8.json)) |
 | Bindings | [Lexmount's fork](https://github.com/lexmount/moli_v8) of [rusty_v8](https://github.com/denoland/rusty_v8) 158.1.0, at `ccb36a8` |
-| Systems | Linux and macOS, each on x64 and ARM ([`targets.txt`](tools/mx/targets.txt)) |
+| Systems | Linux on x64, macOS on ARM and x64 ([`targets.txt`](tools/mx/targets.txt)) |
 
 ## Use it
 
@@ -48,8 +48,9 @@ macOS Xcode. The compiler comes with the sources. Three tests of the bindings ar
 out what they ask for; each says so where it stands.
 
 The scripts here run on mx, because MercuryOS Core and MX Browser are to carry it. Python is there for V8, whose own build is written in it.
-mx has no Windows yet, so [`targets.txt`](tools/mx/targets.txt) has none either: `v8.json` keeps its settings, and its line is
-`x86_64-pc-windows-msvc windows-2025`.
+[`targets.txt`](tools/mx/targets.txt) names what a release is built for. Linux on ARM is not in it: MercuryOS builds nothing for it, and the last release
+with it is `v8-16.0.141.27-r1`. Windows is not, because mx has none yet. The scripts still know both, so a line brings either back:
+`aarch64-unknown-linux-gnu ubuntu-24.04`, built on x64 with `g++-aarch64-linux-gnu`, and `x86_64-pc-windows-msvc windows-2025`.
 
 ## Release it
 
