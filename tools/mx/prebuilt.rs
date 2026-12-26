@@ -34,7 +34,7 @@ fn checksum<'a>(manifest: &'a str, name: &str) -> &'a str {
 
 /// What the release holds, or why there is nothing in it for this build.
 fn check(target: &str, features: &str, others: bool) -> Result<(), String> {
-  const HOW: &str = "Build V8 from source with tools/mx/v8.py, or name your \
+  const HOW: &str = "Build V8 from source with tools/mx/v8.ts, or name your \
                      own library in RUSTY_V8_ARCHIVE and its bindings in \
                      RUSTY_V8_SRC_BINDING_PATH.";
   if features != FEATURES || others {

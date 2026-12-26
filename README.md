@@ -8,7 +8,7 @@ here: the build fetches it from Google and applies the two small [patches](tools
 |---|---|
 | V8 | 16.0.141.32, the V8 of Chromium 160 ([`v8.json`](tools/mx/v8.json)) |
 | Bindings | [Lexmount's fork](https://github.com/lexmount/moli_v8) of [rusty_v8](https://github.com/denoland/rusty_v8) 158.1.0, at `ccb36a8` |
-| Systems | Linux and macOS on x64 and ARM; Windows on x64 has no release yet ([`targets.txt`](tools/mx/targets.txt)) |
+| Systems | Linux and macOS, each on x64 and ARM ([`targets.txt`](tools/mx/targets.txt)) |
 
 ## Use it
 
@@ -31,21 +31,25 @@ The library has ICU's data inside, so a program needs no `icudtl.dat`. The bindi
 `third_party/icu/common/icudtl.dat`, which comes with V8's sources. To run them on the library of a release:
 
 ```sh
-python3 tools/mx/v8.py sources
+mx exec tools/mx/v8.ts sources
 cargo test --release --locked --features v8_enable_sandbox --lib --tests -- --exact --skip ui
 ```
 
 ## Build it
 
 ```sh
-python3 tools/mx/v8.py sources                          # V8 and what it needs: half a minute, 3 GB
-python3 tools/mx/v8.py cargo build                      # about an hour on 4 cores
-python3 tools/mx/v8.py cargo test --lib --tests -- --exact --skip ui
+mx exec tools/mx/v8.ts sources                          # V8 and what it needs: two minutes, 3 GB
+mx exec tools/mx/v8.ts cargo build                      # about an hour on 4 cores
+mx exec tools/mx/v8.ts cargo test --lib --tests -- --exact --skip ui
 ```
 
-It needs Python 3.11, git and rustup; on Linux also `libglib2.0-dev` and `pkg-config`, on macOS Xcode, on Windows Visual Studio 2022 with
-the Windows SDK 10.0.26100. The compiler comes with the sources. Three tests of the bindings are left out, because Chromium's settings or
-the sandbox leave out what they ask for; each says so where it stands.
+It needs [mx](https://mx.jonnify.com) 0.9.19, git, rustup and a Python 3; on Linux also glibc 2.39, `libglib2.0-dev` and `pkg-config`, on
+macOS Xcode. The compiler comes with the sources. Three tests of the bindings are left out, because Chromium's settings or the sandbox leave
+out what they ask for; each says so where it stands.
+
+The scripts here run on mx, because MercuryOS Core and MX Browser are to carry it. Python is there for V8, whose own build is written in it.
+mx has no Windows yet, so [`targets.txt`](tools/mx/targets.txt) has none either: `v8.json` keeps its settings, and its line is
+`x86_64-pc-windows-msvc windows-2025`.
 
 ## Release it
 
@@ -53,16 +57,17 @@ Write a new name into `release-tag` and commit. Then build on machines of your o
 
 ```sh
 export CARGO_BUILD_JOBS=4                       # each job takes up to 1 GB of memory
-python3 tools/mx/v8.py dist aarch64-apple-darwin      # a line of targets.txt; its two files go to dist/
-python3 tools/mx/v8.py test aarch64-apple-darwin
+mx exec tools/mx/v8.ts dist aarch64-apple-darwin      # a line of targets.txt; its two files go to dist/
+mx exec tools/mx/v8.ts test aarch64-apple-darwin
 ```
 
-Bring the files of all systems into `dist/` of one checkout, and publish them there. `sums` stops when a file is missing:
+Bring the files of all systems into `dist/` of one checkout, and publish them there. `sums` stops when a file is missing, or when a
+library holds another V8 than `v8.json` names:
 
 ```sh
-python3 tools/mx/v8.py licences
-python3 tools/mx/v8.py sums dist TARGET...            # without a TARGET: all of targets.txt
-gh release create "$(python3 tools/mx/v8.py tag)" dist/* --target "$(git rev-parse HEAD)" --title "$(python3 tools/mx/v8.py tag)"
+mx exec tools/mx/v8.ts licences
+mx exec tools/mx/v8.ts sums dist TARGET...            # without a TARGET: all of targets.txt
+gh release create "$(mx exec tools/mx/v8.ts tag)" dist/* --target "$(git rev-parse HEAD)" --title "$(mx exec tools/mx/v8.ts tag)"
 ```
 
 Or start [the workflow V8](.github/workflows/v8.yml) with `release`, and GitHub does all of this for every system. Without `release` it keeps
@@ -75,16 +80,16 @@ with its header, and all licences. The name has the first letters of the commit 
 builds the Core on a machine of each system:
 
 ```sh
-python3 tools/mx/core.py build SOURCE TARGET          # SOURCE is the checkout of MercuryOS
-python3 tools/mx/core.py check TARGET                 # opens a page with the program and with the library
-python3 tools/mx/core.py pack SOURCE TARGET           # an archive in dist-core/
-python3 tools/mx/core.py sums TARGET...
-gh release create "$(python3 tools/mx/core.py tag SOURCE)" dist-core/* --title "MercuryOS Core"
+mx exec tools/mx/core.ts build SOURCE TARGET          # SOURCE is the checkout of MercuryOS
+mx exec tools/mx/core.ts check TARGET                 # opens a page with the program and with the library
+mx exec tools/mx/core.ts pack SOURCE TARGET           # an archive in dist-core/
+mx exec tools/mx/core.ts sums TARGET...
+gh release create "$(mx exec tools/mx/core.ts tag SOURCE)" dist-core/* --title "MercuryOS Core"
 ```
 
 ## Move to another V8
 
-1. Take the version and the revision of V8 from the Chromium release into `v8.json`, and run `v8.py sources`. A folder that V8's `DEPS`
+1. Take the version and the revision of V8 from the Chromium release into `v8.json`, and run `v8.ts sources`. A folder that V8's `DEPS`
    does not name any more, or a patch in [`patches`](tools/mx/patches) that does not apply, stops it.
 2. Build, and mend the bindings where V8 renamed something. `src/module_ext.cc` writes to V8's table of roots by number; `src/binding.cc`
    holds that number, so a change stops the build.

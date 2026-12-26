@@ -13,9 +13,12 @@ on:
 permissions:
   contents: read
 
+env:
+  MX: 0.9.19
+
 jobs:
   plan:
-    # Five builds of an hour or more are free for a public repository only.
+    # Four builds of an hour or more are free for a public repository only.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     outputs:
@@ -24,16 +27,22 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Test the build command
-        run: python3 -m unittest v8_test
-        working-directory: tools/mx
+      - &mx
+        name: Install mx
+        run: |
+          curl -fsSL https://mx.jonnify.com/install | bash -s -- --version "$MX" --no-modify-path
+          echo "$HOME/.mercury/bin" >> "$GITHUB_PATH"
+      - name: Test the build commands
+        run: |
+          mx typecheck --root tools/mx
+          mx exec --test tools/mx/deps.test.ts tools/mx/v8.test.ts tools/mx/core.test.ts
       - name: The release is not there yet
         if: inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: "! gh release view \"$(python3 tools/mx/v8.py tag)\" --repo \"$GITHUB_REPOSITORY\""
+        run: "! gh release view \"$(mx exec tools/mx/v8.ts tag)\" --repo \"$GITHUB_REPOSITORY\""
       - id: plan
-        run: echo "matrix=$(python3 tools/mx/v8.py matrix)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(mx exec tools/mx/v8.ts matrix)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -50,32 +59,29 @@ jobs:
       CARGO_INCREMENTAL: '0'
       TARGET: ${{ matrix.target }}
     steps:
-      - name: Keep the lines of files as they are
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - *mx
       - name: Install what V8 needs of Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libglib2.0-dev pkg-config g++-aarch64-linux-gnu
       - name: Fetch the sources
-        run: python tools/mx/v8.py sources
+        run: mx exec tools/mx/v8.ts sources
       - name: Build
-        run: python tools/mx/v8.py dist "$TARGET"
+        run: mx exec tools/mx/v8.ts dist "$TARGET"
       - name: Collect the licences
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: python tools/mx/v8.py licences
+        run: mx exec tools/mx/v8.ts licences
       # The other two are built on a machine of another kind, which cannot run them.
       - name: Run the bindings' tests
-        if: contains(fromJSON('["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]'), matrix.target)
-        run: python tools/mx/v8.py test "$TARGET"
+        if: contains(fromJSON('["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]'), matrix.target)
+        run: mx exec tools/mx/v8.ts test "$TARGET"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: v8-${{ matrix.target }}
@@ -99,14 +105,15 @@ jobs:
           pattern: v8-*
           merge-multiple: true
           path: dist
+      - *mx
       - name: The release is whole
         run: |
-          python3 tools/mx/v8.py sums dist
+          mx exec tools/mx/v8.ts sums dist
           (cd dist && gzip -t ./*.gz && sha256sum --check SHA256SUMS)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$(python3 tools/mx/v8.py tag)"
+          tag="$(mx exec tools/mx/v8.ts tag)"
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "$tag" \
             --notes "V8 and its Rust bindings, built by this repository from $GITHUB_SHA. The licences of all that is in them are in LICENSES.txt."

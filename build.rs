@@ -175,7 +175,7 @@ fn ensure_full_source_build_layout() {
   if !missing.is_empty() {
     panic!(
       "V8_FROM_SOURCE=1 requires a full upstream rusty_v8 source-build layout. \
-Missing required path(s): {}. Run `python3 tools/mx/v8.py sources` first, or \
+Missing required path(s): {}. Run `mx exec tools/mx/v8.ts sources` first, or \
 provide a matching custom RUSTY_V8_ARCHIVE.",
       missing.join(", ")
     );
